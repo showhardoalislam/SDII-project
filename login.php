@@ -1,1 +1,75 @@
-<?php require 'includes/bootstrap.php';if(me())go(me()['role']==='admin'?'admin/index.php':'dashboard.php');$err='';if($_SERVER['REQUEST_METHOD']==='POST'){check_csrf();try{$s=db()->prepare('SELECT * FROM users WHERE email=?');$s->execute([strtolower(trim($_POST['email']??''))]);$u=$s->fetch();if($u&&password_verify($_POST['password']??'',$u['password_hash'])){session_regenerate_id(true);unset($u['password_hash']);$_SESSION['user']=$u;go($u['role']==='admin'?'admin/index.php':'dashboard.php');}$err='Email or password is incorrect.';}catch(Throwable $e){$err='Database connection failed. Start MySQL and import database.sql.';}}$pageTitle='Login';require 'includes/header.php';?><div class="form-wrap"><div class="form-card"><span class="eyebrow">WELCOME BACK</span><h1>Sign in</h1><p>Access your student dashboard.</p><?php if($err):?><div class="alert error"><?=e($err)?></div><?php endif;?><form method="post"><input type="hidden" name="csrf" value="<?=e(csrf())?>"><div class="field"><label>Email address</label><input type="email" name="email" required></div><div class="field"><label>Password</label><input type="password" name="password" required></div><button class="btn primary submit">Sign in</button></form><p>New here? <a href="register.php">Create an account</a></p></div></div><?php require 'includes/footer.php';?>
+<?php
+require 'db.php';
+session_start();
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $email    = trim($_POST['email'] ?? '');
+    $password = trim($_POST['password'] ?? '');
+
+    if (!$email || !$password) {
+        $_SESSION['error'] = "Email and password are required.";
+        header("Location: login.php");
+        exit;
+    }
+
+    // ✅ users টেবিল ব্যবহার করা ভালো (students আলাদা না করে)
+    $stmt = $pdo->prepare("SELECT * FROM users WHERE email = :email LIMIT 1");
+    $stmt->execute(['email'=>$email]);
+    $user = $stmt->fetch();
+
+    if ($user && password_verify($password, $user['password'])) {
+        // Session set
+        $_SESSION['user_id']   = $user['id'];
+        $_SESSION['role']      = $user['role'];
+        $_SESSION['user_name'] = $user['name'];
+
+        // Role অনুযায়ী redirect
+        if ($user['role'] === 'student') {
+            header("Location: student_dashboard.php");
+        } elseif ($user['role'] === 'counselor') {
+            header("Location: counselor_dashboard.php");
+        } elseif ($user['role'] === 'admin') {
+            header("Location: admin_dashboard.php");
+        } else {
+            $_SESSION['error'] = "Invalid role.";
+            header("Location: login.php");
+        }
+        exit;
+    } else {
+        $_SESSION['error'] = "Invalid credentials.";
+        header("Location: login.php");
+        exit;
+    }
+}
+?>
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Login</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body class="centered">
+  <form method="post" class="card form-card">
+    <h2>Login</h2>
+
+    <?php if (!empty($_SESSION['error'])): ?>
+      <div class="alert error"><?=htmlspecialchars($_SESSION['error']); unset($_SESSION['error']);?></div>
+    <?php endif; ?>
+    <?php if (!empty($_SESSION['success'])): ?>
+      <div class="alert success"><?=htmlspecialchars($_SESSION['success']); unset($_SESSION['success']);?></div>
+    <?php endif; ?>
+
+    <label>Email
+      <input type="email" name="email" required>
+    </label>
+    <label>Password
+      <input type="password" name="password" required>
+    </label>
+
+    <button class="btn primary" type="submit">Login</button>
+    <a class="btn ghost" href="register.php">Create an account</a>
+    <a class="btn ghost" href="forgot_password.php">Forgot Password?</a>
+  </form>
+</body>
+</html>

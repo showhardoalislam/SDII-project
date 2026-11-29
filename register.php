@@ -1,134 +1,153 @@
-
 <?php
-require 'includes/bootstrap.php';
-
-if (me()) {
-    go(me()['role'] === 'admin' ? 'admin/index.php' : 'dashboard.php');
-}
-
-$err = [];
-$name = '';
-$email = '';
-$sid = '';
+require 'db.php';
+session_start();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    check_csrf();
+    $student_id   = trim($_POST['student_id'] ?? '');
+    $counselor_id = trim($_POST['counselor_id'] ?? '');
+    $student_dept = trim($_POST['student_department'] ?? '');
+    $counselor_dept = trim($_POST['counselor_department'] ?? '');
+    $name         = trim($_POST['name'] ?? '');
+    $email        = trim($_POST['email'] ?? '');
+    $password     = trim($_POST['password'] ?? '');
+    $role         = $_POST['role'] ?? '';
 
-    $name = trim($_POST['name'] ?? '');
-    $email = strtolower(trim($_POST['email'] ?? ''));
-    $sid = trim($_POST['student_id'] ?? '');
-    $pass = $_POST['password'] ?? '';
-
-    if (strlen($name) < 2) {
-        $err[] = 'Enter your full name.';
+    if (!$name || !$email || !$password || !$role) {
+        $_SESSION['error'] = "All fields are required.";
+        header("Location: register.php");
+        exit;
     }
 
-    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-        $err[] = 'Enter a valid email.';
-    }
+    $hashed = password_hash($password, PASSWORD_BCRYPT);
 
-    if (strlen($pass) < 8) {
-        $err[] = 'Password must be at least 8 characters.';
-    }
-
-    if (empty($err)) {
-        try {
-            $s = db()->prepare(
-                "INSERT INTO users
-                (name, email, student_id, password_hash)
-                VALUES (?, ?, ?, ?)"
-            );
-
-            $s->execute([
-                $name,
-                $email,
-                $sid !== '' ? $sid : null,
-                password_hash($pass, PASSWORD_DEFAULT)
-            ]);
-
-            flash('Account created. Please sign in.');
-            go('login.php');
-
-        } catch (PDOException $e) {
-            if ($e->getCode() === '23000') {
-                $err[] = 'Email or student ID already exists.';
-            } else {
-                $err[] = 'Database error: ' . $e->getMessage();
+    try {
+        if ($role === 'student') {
+            if ($student_id === '' || $student_dept === '') {
+                $_SESSION['error'] = "Student ID and Department are required for students.";
+                header("Location: register.php");
+                exit;
             }
+
+            $stmt = $pdo->prepare("
+                INSERT INTO users (student_id, department, name, email, password, role, created_at) 
+                VALUES (:sid, :dept, :name, :email, :pass, :role, NOW())
+            ");
+            $stmt->execute([
+                'sid'   => $student_id,
+                'dept'  => $student_dept,
+                'name'  => $name,
+                'email' => $email,
+                'pass'  => $hashed,
+                'role'  => $role
+            ]);
+        } elseif ($role === 'counselor') {
+            if ($counselor_id === '' || $counselor_dept === '') {
+                $_SESSION['error'] = "Counselor ID and Department are required for counselors.";
+                header("Location: register.php");
+                exit;
+            }
+
+            $stmt = $pdo->prepare("
+                INSERT INTO users (counselor_id, department, name, email, password, role, created_at) 
+                VALUES (:cid, :dept, :name, :email, :pass, :role, NOW())
+            ");
+            $stmt->execute([
+                'cid'   => $counselor_id,
+                'dept'  => $counselor_dept,
+                'name'  => $name,
+                'email' => $email,
+                'pass'  => $hashed,
+                'role'  => $role
+            ]);
+        } else {
+            $stmt = $pdo->prepare("
+                INSERT INTO users (name, email, password, role, created_at) 
+                VALUES (:name, :email, :pass, :role, NOW())
+            ");
+            $stmt->execute([
+                'name'  => $name,
+                'email' => $email,
+                'pass'  => $hashed,
+                'role'  => $role
+            ]);
         }
+
+        $_SESSION['success'] = "Registration successful. Please login.";
+        header("Location: login.php");
+        exit;
+
+    } catch (PDOException $e) {
+        $_SESSION['error'] = "Registration failed: " . $e->getMessage();
+        header("Location: register.php");
+        exit;
     }
 }
-
-$pageTitle = 'Register';
-require 'includes/header.php';
 ?>
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Register</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body class="centered">
+  <form method="post" class="card form-card">
+    <h2>Create Account</h2>
 
-<div class="form-wrap">
-    <div class="form-card">
-        <span class="eyebrow">JOIN THE PORTAL</span>
+    <?php if (!empty($_SESSION['error'])): ?>
+      <div class="alert error"><?=htmlspecialchars($_SESSION['error']); unset($_SESSION['error']);?></div>
+    <?php endif; ?>
+    <?php if (!empty($_SESSION['success'])): ?>
+      <div class="alert success"><?=htmlspecialchars($_SESSION['success']); unset($_SESSION['success']);?></div>
+    <?php endif; ?>
 
-        <h1>Create your account</h1>
-        <p>Register to submit and track student queries.</p>
+    <label>Role
+      <select name="role" id="role" onchange="toggleFields()" required>
+        <option value="student">Student</option>
+        <option value="counselor">Counselor</option>
+        <option value="admin">Admin</option>
+      </select>
+    </label>
 
-        <?php foreach ($err as $x): ?>
-            <div class="alert error">
-                <?= e($x) ?>
-            </div>
-        <?php endforeach; ?>
-
-        <form method="post">
-            <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
-
-            <div class="field">
-                <label>Full name *</label>
-                <input
-                    name="name"
-                    required
-                    minlength="2"
-                    maxlength="100"
-                    value="<?= e($name) ?>"
-                >
-            </div>
-
-            <div class="field">
-                <label>Student ID (optional)</label>
-                <input
-                    name="student_id"
-                    maxlength="50"
-                    value="<?= e($sid) ?>"
-                >
-            </div>
-
-            <div class="field">
-                <label>Email *</label>
-                <input
-                    type="email"
-                    name="email"
-                    required
-                    value="<?= e($email) ?>"
-                >
-            </div>
-
-            <div class="field">
-                <label>Password (minimum 8 characters) *</label>
-                <input
-                    type="password"
-                    name="password"
-                    required
-                    minlength="8"
-                >
-            </div>
-
-            <button type="submit" class="btn primary submit">
-                Create account
-            </button>
-        </form>
-
-        <p>
-            Already registered?
-            <a href="login.php">Sign in</a>
-        </p>
+    <div id="studentFields">
+      <label>Student ID
+        <input type="text" name="student_id">
+      </label>
+      <label>Department
+        <input type="text" name="student_department">
+      </label>
     </div>
-</div>
 
-<?php require 'includes/footer.php'; ?>
+    <div id="counselorFields">
+      <label>Counselor ID
+        <input type="text" name="counselor_id">
+      </label>
+      <label>Department
+        <input type="text" name="counselor_department">
+      </label>
+    </div>
+
+    <label>Name
+      <input type="text" name="name" required>
+    </label>
+    <label>Email
+      <input type="email" name="email" required>
+    </label>
+    <label>Password
+      <input type="password" name="password" required>
+    </label>
+
+    <button class="btn primary" type="submit">Register</button>
+    <a class="btn ghost" href="login.php">Already have an account? Login</a>
+  </form>
+
+  <script>
+    function toggleFields() {
+      const role = document.getElementById('role').value;
+      document.getElementById('studentFields').style.display   = (role === 'student') ? 'block' : 'none';
+      document.getElementById('counselorFields').style.display = (role === 'counselor') ? 'block' : 'none';
+    }
+    toggleFields();
+  </script>
+</body>
+</html>
